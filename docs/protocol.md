@@ -20,7 +20,7 @@ An encrypted offer spans up to ten ordered pages of 100 file names and sizes eac
 
 Each binary frame carries a one-byte type and 16-byte transfer ID. Type 1 uses a one-byte file index and four-byte big-endian offset followed by up to 32,746 bytes. For batches above 256 files or containing a file of at least 4 GiB, type 2 uses a two-byte index and eight-byte offset, leaving 32,741 payload bytes. Sizes and totals must be safe JavaScript integers. The maximum plaintext transfer frame is 32,768 bytes. The transport adds a message type and authentication tag.
 
-- The sender stops at roughly 1 MiB of unacknowledged payload. The transport separately waits for the WebRTC send buffer to drain when it exceeds 1 MiB.
+- The sender reads up to eight frames per file access to reduce Android content provider calls. It stops at roughly 1 MiB of unacknowledged payload. The transport separately waits for the WebRTC send buffer to drain when it exceeds 1 MiB.
 - The receiver validates offsets, lengths and ordering. It updates SHA-256 incrementally, compacts completed chunks into Blob segments and acknowledges roughly every eight chunks or at file boundaries.
 - Each file ends with an encrypted digest. The receiver exposes files only after the full batch verifies. A mismatch discards the batch. Completion means the peer verified bytes in memory. The recipient still needs to save them.
 

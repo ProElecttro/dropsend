@@ -348,6 +348,10 @@ export class TransferEngine {
     const link = this.link
     if (!link || b.pumping === link) return
     b.pumping = link
+    // Each File.slice().arrayBuffer() may reopen an Android content provider.
+    // Read one ACK interval at a time and retain the original wire framing.
+    // The buffer is local so pause, cancellation or link loss discards it.
+    let pending = new Uint8Array()
     try {
       while (this.link === link && b.synced && b.status === 'transferring' &&
              b.index < b.files.length && b.sent - b.bytes < (FRAME - b.header) * 32) {
@@ -360,9 +364,14 @@ export class TransferEngine {
           continue
         }
         const length = Math.min(FRAME - b.header, item.size - b.offset)
-        const payload = new Uint8Array(await item.file!.slice(b.offset, b.offset + length).arrayBuffer())
-        if (this.link !== link || b.status !== 'transferring') return
-        if (payload.length !== length) throw new Error('Short file read')
+        if (!pending.length) {
+          const count = Math.min(8 * (FRAME - b.header), item.size - b.offset)
+          pending = new Uint8Array(await item.file!.slice(b.offset, b.offset + count).arrayBuffer())
+          if (this.link !== link || b.status !== 'transferring') return
+          if (pending.length !== count) throw new Error('Short file read')
+        }
+        const payload = pending.subarray(0, length)
+        pending = pending.subarray(length)
         const frame = new Uint8Array(b.header + length)
         frame[0] = b.header === HEADER ? 1 : 2
         frame.set(hexToBytes(b.id), 1)

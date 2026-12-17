@@ -133,15 +133,29 @@ test('scan the visible QR code with synthetic camera input',async({page:a,browse
   await b.close()
 })
 
-test('invite link, pause, transport loss, recovery and byte-exact save',async({page:a,browser})=>{
-  await a.addInitScript(()=>{
-    const original=RTCPeerConnection.prototype.createDataChannel
+// The hosted runner can negotiate either route. Drop the actual transport,
+// including the long-poll GET if ICE was blocked and HTTPS took over.
+async function installOutage(page:Page) {
+  await page.addInitScript(()=>{
+    const init = RTCPeerConnection.prototype.createDataChannel
     RTCPeerConnection.prototype.createDataChannel=function(...args) {
-      const channel=original.apply(this,args)
-      window.addEventListener('test-outage',()=>channel.close(),{once:true})
-      return channel
+      const dc=init.apply(this,args)
+      window.addEventListener('test-outage',()=>dc.close(),{once:true})
+      return dc
+    }
+    const request=window.fetch
+    const outage=new AbortController()
+    window.addEventListener('test-outage',()=>outage.abort(),{once:true})
+    window.fetch=(url,init)=>{
+      if(outage.signal.aborted || !String(url).includes('/ds-') || !init?.signal) return request(url,init)
+      return request(url,{...init,signal:AbortSignal.any([init.signal,outage.signal])})
     }
   })
+}
+
+test('invite link, pause, transport loss, recovery and byte-exact save',async({page:a,browser})=>{
+  test.setTimeout(180000)
+  await installOutage(a)
   const b=await browser.newPage({viewport:mobile})
   await setup(b)
   const code=(await b.locator('#code span').textContent())!.replaceAll('-','')
@@ -157,7 +171,7 @@ test('invite link, pause, transport loss, recovery and byte-exact save',async({p
   await expect(b.getByText(/Paused by other/)).toBeVisible()
   await a.evaluate(()=>window.dispatchEvent(new Event('test-outage')))
   await expect(a.locator('#state')).toHaveText('Reconnecting')
-  await Promise.all([paired(a),paired(b)])
+  await Promise.all([a,b].map(page=>expect(page.locator('#state')).toHaveText('Connected',{timeout:120000})))
   await btn(a,'Resume').click()
   expect(hash(await download(b,'Save file'))).toEqual(hash(buffer))
   await b.close()
@@ -283,14 +297,7 @@ test('no ICE route uses encrypted HTTPS relay and preserves 1,000 files',async({
 if (process.env.DROPSEND_STRESS==='1') test('320 MiB file streamed and downloaded intact after interruption',async({page:a,browser})=>{
   test.setTimeout(600_000)
   const b=await browser.newPage()
-  await a.addInitScript(()=>{
-    const init = RTCPeerConnection.prototype.createDataChannel
-    RTCPeerConnection.prototype.createDataChannel=function(...args) {
-      const dc=init.apply(this,args)
-      window.addEventListener('test-outage',()=>dc.close(),{once:true})
-      return dc
-    }
-  })
+  await installOutage(a)
   await setup(b)
   const code=(await b.locator('#code span').textContent())!.replaceAll('-','')
   await a.goto('./#join='+code)
@@ -308,7 +315,7 @@ if (process.env.DROPSEND_STRESS==='1') test('320 MiB file streamed and downloade
   await expect.poll(async()=>Number(await a.locator('progress').getAttribute('value')),{timeout:90000}).toBeGreaterThan(0.02)
   await a.evaluate(()=>window.dispatchEvent(new Event('test-outage')))
   await expect(a.locator('#state')).toHaveText('Reconnecting')
-  await Promise.all([paired(a),paired(b)])
+  await Promise.all([a,b].map(page=>expect(page.locator('#state')).toHaveText('Connected',{timeout:120000})))
   await expect(btn(b,'Save file')).toBeVisible({timeout:470_000})
   const expected=createHash('sha256')
   for(let i=0;i<320;i++) expected.update(Buffer.alloc(1024*1024,i%251))

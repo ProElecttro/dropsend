@@ -67,7 +67,7 @@ describe('transfer protocol', () => {
 
   it('uses a wide offset for a file over 4 GiB and rejects a wrapped offset', async () => {
     const p = pair()
-    const source = file(32768)
+    const source = file(8 * 32768)
     Object.defineProperty(source, 'size', {value:2**32+1})
     const id = p.sender.offer([source])
     await p.settle()
@@ -370,6 +370,19 @@ describe('transfer protocol', () => {
     await p.settle()
     expect(p.sent(id).status).toBe('failed')
     expect(p.received(id).status).toBe('failed')
+  })
+
+  it('batches provider reads without changing frame boundaries or mixing files', async () => {
+    const p = pair()
+    const source = file(8 * 32746 + 19)
+    const reads = vi.spyOn(source, 'slice')
+    const id = p.sender.offer([source, file(122)])
+    await p.settle()
+    p.receiver.accept(id)
+    await p.settle()
+    expect(reads.mock.calls).toEqual([[0, 8 * 32746], [8 * 32746, source.size]])
+    expect(p.received(id).status).toBe('completed')
+    expect(p.received(id).files[1].sha256).toBe(digest(contents(122)))
   })
 
   it('rejects invalid local and remote manifests and bounds the control frame', async () => {
