@@ -11,7 +11,8 @@
     "test": "vitest run tests && node --test android/test/bridge.cjs",
     "e2e": "playwright test",
     "preview": "vite preview",
-    "signal": "peerjs --host 127.0.0.1 --port 9000 --path /peerjs"
+    "signal": "peerjs --host 127.0.0.1 --port 9000 --path /peerjs",
+    "e2e:serve": "vite build --outDir dist-e2e && node scripts/offline.mjs dist-e2e && vite preview --outDir dist-e2e --host 127.0.0.1 --port 4173 --strictPort"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",

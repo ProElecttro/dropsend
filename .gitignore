@@ -50,3 +50,4 @@ playwright-report/
 *.pass
 *.apk
 *.idsig
+dist-e2e/

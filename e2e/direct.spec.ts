@@ -173,8 +173,7 @@ test('camera denial, manual fallback and cancelling pending requests', async({pa
   await b.close()
 })
 
-test('offline launch caches only static files on production',async({page,context})=>{
-  test.skip(!process.env.DROPSEND_URL,'The service worker is built only for distribution')
+test('offline launch caches only static files',async({page,context,baseURL})=>{
   await setup(page)
   await page.evaluate(async()=>{ await navigator.serviceWorker.ready })
   await page.reload()
@@ -187,6 +186,7 @@ test('offline launch caches only static files on production',async({page,context
     const keys=await caches.keys()
     return (await (await caches.open(keys[0])).keys()).map(req=>req.url)
   })
-  expect(cached.every(url=>url.startsWith(process.env.DROPSEND_URL!) && !url.includes('#'))).toBeTruthy()
+  expect(cached).toContain(baseURL+'index.html')
+  expect(cached.every(url=>url.startsWith(baseURL!) && !url.includes('#'))).toBeTruthy()
   await context.setOffline(false)
 })

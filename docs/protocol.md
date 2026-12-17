@@ -38,7 +38,7 @@ Losing a final receipt works the same way. The receiver remembers that the last 
 
 ### Release observations
 
-The public browser suite passed six scenarios. The Android 16 emulator and desktop Chromium exchanged synthetic files over public signaling on the same development machine. The Android share flow sent two 524,289-byte files to the browser. Both ZIP entries matched their original hashes. A 524,289-byte file sent back to the Android document picker also matched.
+The public browser suite passed six scenarios. The Android 16 emulator and desktop Chromium exchanged synthetic files over public signaling on the same development machine. The Android 16 virtual camera also scanned a production-format QR code and the final APK sent a file selected with the native picker. The Android share flow sent two 524,289-byte files to the browser. Both ZIP entries matched their original hashes. A 524,289-byte file sent back to the Android document picker also matched.
 
 These checks exercise software interruption, local WebRTC and the emulator. They do not measure wide-area throughput or establish compatibility with every NAT, background suspension policy, physical camera or iOS version.
 

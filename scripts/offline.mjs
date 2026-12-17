@@ -1,12 +1,13 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-const files = readdirSync('dist', { recursive:true, withFileTypes:true })
+const dir = process.argv[2] || 'dist'
+const files = readdirSync(dir, { recursive:true, withFileTypes:true })
   .filter(f=>f.isFile() && f.name !== 'sw.js')
-  .map(f=>f.parentPath.slice(4) + '/' + f.name).sort()
+  .map(f=>f.parentPath.slice(dir.length) + '/' + f.name).sort()
 const hash = createHash('sha256')
-for (const name of files) hash.update(name).update(readFileSync('dist'+name))
+for (const name of files) hash.update(name).update(readFileSync(dir+name))
 const assets = files.map(f=>'.'+f)
-writeFileSync('dist/sw.js', `
+writeFileSync(dir+'/sw.js', `
 const prefix = 'dropsend:' + self.registration.scope + ':'
 const cache = prefix + '${hash.digest('hex').slice(0,16)}'
 const assets = ${JSON.stringify(assets)}

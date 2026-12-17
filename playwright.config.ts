@@ -7,7 +7,7 @@ export default defineConfig({
   workers:1, timeout:80_000, expect:{ timeout:30_000 },
   webServer: deployed ? undefined : [
     { command:'npm run signal', port:9000 },
-    { command:'npm run dev -- --host 127.0.0.1 --port 4173 --strictPort',
+    { command:'npm run e2e:serve',
       url:'http://127.0.0.1:4173/', env:{VITE_SIGNAL_URL:'http://127.0.0.1:9000/peerjs'} },
   ],
 })

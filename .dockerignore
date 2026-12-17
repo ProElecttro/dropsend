@@ -19,3 +19,4 @@ android
 dist
 test-results
 playwright-report
+dist-e2e

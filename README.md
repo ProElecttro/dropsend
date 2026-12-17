@@ -83,7 +83,7 @@ npm run e2e
 DROPSEND_URL=https://proelecttro.github.io/dropsend/ npm run e2e
 ```
 
-Local Playwright starts Vite and a temporary PeerServer. The public URL run also tests service-worker startup offline. See the [verification notes](docs/protocol.md) for test conditions and reproduction steps.
+Local Playwright serves an isolated production build and a temporary PeerServer. Both runs test service-worker startup offline. See the [verification notes](docs/protocol.md) for test conditions and reproduction steps.
 
 ## Release
 
