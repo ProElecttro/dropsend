@@ -1,97 +1,98 @@
 # DropSend
 
-DropSend is a simple way to send photos from my phone directly to my PC without needing to connect to same network and without deploying the app anywhere.
+[Open DropSend](https://proelecttro.github.io/dropsend/) · [Download Android APK](https://proelecttro.github.io/dropsend/DropSend.apk) · [APK checksum](https://proelecttro.github.io/dropsend/DropSend.apk.sha256) · [Protocol and test notes](docs/protocol.md)
 
-It runs locally on my PC, I use Tailscale to connect my phone and PC, and the photos are saved directly to a predefined folder on the PC.
+Send files between a phone and a computer, or between two browsers. Pair once, then send in either direction. Files travel directly over WebRTC. A dropped connection can resume from the last block the receiver kept.
 
-## Setup Using Docker
-just run : 
-```bash
-docker run -d --name dropsend -p 80:5050 -v "$(pwd)/uploads:/app/uploads" proelectro/dropsend:latest
+![DropSend web client showing a file drop zone and an example pairing code](docs/desktop.png)
+
+## Try it in a minute
+
+1. Open [DropSend](https://proelecttro.github.io/dropsend/) on a computer. Open the same page or the Android app on your phone.
+2. On the phone, tap **Scan QR** and point the camera at the computer. You can also choose **Enter code** and type the 16 characters. For phone-to-phone pairing, tap **My QR** on one device.
+3. On either device, choose files, paste text or drop files into the window. Tap **Send**. Review the names and sizes on the other device, then **Accept** or **Decline**.
+4. Wait for **SHA-256 verified** and choose **Save file** or **Save ZIP**. Save before closing either app. The session has no server-side inbox.
+
+The Android app bundles the web client with native share, camera and document-picker integration. The [APK](https://proelecttro.github.io/dropsend/DropSend.apk) is signed and distributed directly. On iPhone, open the website in Safari and use **Share → Add to Home Screen**. You can also use two tabs for a quick demo.
+
+## What changed
+
+The original DropSend posted photos to a private Express server on a PC over Tailscale. That mode is still available for unattended uploads. The new direct client works without a personal server, user accounts or cloud file storage. The receiver explicitly approves each batch.
+
+| Capability | Direct mode | Original photo inbox |
+| --- | --- | --- |
+| Destination | Another open browser or Android app | Private server's `uploads/` directory |
+| Payload | Files and text, up to 100 files and 256 MiB total per batch | Up to 100 images, 100 MiB each, subject to proxy limits |
+| Connection | PeerJS signaling and direct WebRTC | HTTP on a trusted network or tailnet |
+| Recovery | Checkpointed reconnect, manual pause and resume | Retry the upload |
+| Storage | In-session until saved or cleared | Persistent server files |
+
+## Design
+
+```mermaid
+sequenceDiagram
+    participant A as Phone
+    participant S as PeerServer
+    participant B as Computer
+    B->>S: Register a hash-derived ID
+    B-->>A: Show invitation via QR or code
+    A->>S: Request direct connection
+    S-->>B: Exchange WebRTC connection details
+    A->>B: Exchange ephemeral keys and prove invitation
+    A->>B: Encrypted manifest with names and sizes
+    B->>A: Accept and confirm offset
+    loop Bounded send window
+        A->>B: Encrypted binary frames
+        B->>A: Acknowledge received bytes
+    end
+    A->>B: File digests
+    B->>A: Verified batch receipt
 ```
 
-## Setup 
+- [Device link](src/link.ts) uses Web Crypto, fresh P-256 keys, HKDF-SHA-256 and directional AES-GCM keys. A reconnect requires the original peer key.
+- [Transfer engine](src/transfer.ts) sends ordered frames of up to 32 KiB with roughly 1 MiB outstanding. It tracks hash checkpoints, receiver offsets and pause state independently in each direction.
+- [Android](android/README.md) uses a local HTTPS origin and a scoped message channel to save data in bounded blocks. Users choose files and destinations using Android's document picker.
+- [Offline shell](scripts/offline.mjs) precaches only compiled app assets. Pairing still requires internet access.
 
-Clone the repo:
+### Limits and trust
 
-```bash
-git clone https://github.com/ProElecttro/dropsend.git
+Treat the invite as a secret. Anyone who has it can pair first during its ten-minute lifetime. Sharing the link through a messaging app also shares the secret with that app. The cryptographic protocol has automated tests but has not been independently audited. Integrity checks cannot tell you whether a file is safe to open.
+
+Keep both apps open. Reconnection attempts last up to two minutes. Reloading, killing the app or losing its in-memory state requires a fresh transfer. Each received batch stays in memory until you clear it or leave. Large transfers can be constrained by device memory.
+
+[GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages) serves the static app and APK. [PeerServer Cloud](https://peerjs.com/server/getting-started) provides free shared signaling. Google STUN assists address discovery. These services can see network metadata, including IP addresses. No TURN relay is configured. Some corporate, mobile and carrier-grade NAT networks will block direct connections. Try the same Wi-Fi if pairing fails.
+
+## Development
+
+Use Node.js 22.13+ or a newer supported release. The web client and the original server are separate entry points.
+
+```sh
+git clone --branch dropsend-direct https://github.com/ProElecttro/dropsend.git
 cd dropsend
+npm ci
+npm run dev
 ```
 
-Start the containers:
+Open the localhost URL printed by Vite. For an isolated setup, run `npm run signal` in one terminal and `VITE_SIGNAL_URL=http://127.0.0.1:9000/peerjs npm run dev` in another. A custom signaling URL disables external STUN for local tests. Camera and Web Crypto require a secure context such as HTTPS or localhost.
 
-```bash
-docker compose up -d --build
+```sh
+npm run build
+DROPSEND_STRESS=1 npm test
+npx playwright install chromium
+npm run e2e
+DROPSEND_URL=https://proelecttro.github.io/dropsend/ npm run e2e
 ```
 
-Check that everything is running:
+Local Playwright starts Vite and a temporary PeerServer. The public URL run also tests service-worker startup offline. See the [verification notes](docs/protocol.md) for test conditions and reproduction steps.
 
-```bash
-docker compose ps
-```
+## Release
 
-## Using it
+Build the web client with `npm run build`, then [build and sign the Android app](android/README.md). Keep both signing files private and backed up. Use `bash scripts/publish.sh` to verify that the APK embeds the same assets and check the release list. Run `bash scripts/publish.sh --publish` to push only the compiled client, APK and checksum to `origin/gh-pages`. GitHub Pages serves that branch from its root. A fork needs its own public URL and Android invite filters.
 
-On the PC:
+The [verification workflow](.github/workflows/direct.yml) builds the client, runs the tests and builds an APK with a disposable signing identity. Distribution uses the separate, locally signed build.
 
-```text
-http://localhost/dropsend
-```
+## Original self-hosted mode
 
-From my phone, with Tailscale connected:
+To keep a private photo inbox on a PC or Raspberry Pi, run `docker compose up -d --build` and visit `http://localhost/dropsend/` or the host's private Tailscale address at `/dropsend/`. Files land in `./uploads/`. Stop it with `docker compose down`. For Node alone, `npm start` serves the inbox on port 5050.
 
-```text
-http://<pc-tailscale-hostname>/dropsend
-```
-
-For example:
-
-```text
-http://purushottams-macbook-air/dropsend
-```
-
-Select the photos and upload them. They will be stored in:
-
-```text
-./uploads/
-```
-
-## Stopping it
-
-```bash
-docker compose down
-```
-
-To start it again:
-
-```bash
-docker compose up -d
-```
-
-## Tech
-
-Node.js, Express, Docker, Docker Compose, Nginx and Tailscale.
-
-The main idea is to run everything locally and use Tailscale to access it from my phone. No cloud deployment or external storage is required.
-
-
-## What if you don't want to run it on your laptop?
-
-Take it one step further.
-
-Instead of running DropSend on your laptop, keep a Raspberry Pi at home and use it as your personal photo storage box.
-
-You're on a trip, your phone storage is full, and you don't want to delete anything. Just connect to your home network through Tailscale and send the photos directly to the Raspberry Pi.
-
-And if you want to get more interesting with it, you could use a BeagleBone Black as a small controller to remotely power or trigger the Raspberry Pi, start the DropSend container, and get everything running without even touching the Pi.
-
-So the setup becomes:
-
-Phone → Tailscale → Raspberry Pi → Storage
-
-with the BeagleBone acting as the remote control layer.
-
-At that point, DropSend isn't really just a photo-transfer app anymore. It's a small self-hosted photo storage system you can access from anywhere.
-
-Cenfra deployment test
+The legacy HTTP upload endpoint trusts the network and client-supplied image MIME types. Keep it behind a trusted network boundary. The public app never uses this endpoint.

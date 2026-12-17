@@ -1,0 +1,33 @@
+name: DropSend Direct
+on:
+  push:
+    branches: [dropsend-direct, main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+        env:
+          DROPSEND_STRESS: '1'
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: npm run e2e
+      - name: Check Android build and package contents
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          bash android/build.sh
+          bash scripts/publish.sh
+        # The runner generates a disposable signing key. Release keys stay local.

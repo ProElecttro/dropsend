@@ -40,3 +40,13 @@ tailscale-state/
 # Runtime data
 *.pid
 *.pid.lock
+
+# Direct client and mobile builds
+dist/
+test-results/
+playwright-report/
+*.p12
+*.jks
+*.pass
+*.apk
+*.idsig

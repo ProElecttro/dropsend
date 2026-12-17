@@ -13,3 +13,9 @@ tailscale-state/
 # macOS
 .AppleDouble
 .LSOverride
+
+.git
+android
+dist
+test-results
+playwright-report

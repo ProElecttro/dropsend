@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7f8f3">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Pair two devices with a QR code and transfer files directly. No accounts or cloud storage.">
+  <link rel="icon" href="./mark.svg">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="manifest" href="./app.webmanifest">
+  <title>DropSend · Direct file transfer</title>
+  <script type="module" src="./src/main.ts"></script>
+</head>
+<body>
+  <header class="wrap">
+    <div class="brand"><img src="./mark.svg" alt="" width="42" height="42">DropSend</div>
+    <nav>
+      <button id="help" class="subtle" aria-label="How it works"><i data-icon="CircleHelp"></i><span>How it works</span></button>
+      <button id="install" class="outline"><i data-icon="Smartphone"></i>Get the app</button>
+    </nav>
+  </header>
+  <main class="wrap">
+    <noscript>Enable JavaScript to use DropSend.</noscript>
+    <div id="offline" role="status" hidden>You're offline. Reconnect to pair a new device.</div>
+    <div class="workspace">
+      <section class="drop" id="drop">
+        <div class="hero">
+          <img class="plane" src="./flight.svg" alt="" draggable="false">
+          <h1><span class="desktop">Drop files here</span><span class="mobile">Send files</span></h1>
+          <p>Any file type · Up to 256 MiB per transfer</p>
+          <button class="primary" id="choose"><i data-icon="Plus"></i>Choose files</button>
+          <button class="subtle" id="note"><i data-icon="Text"></i>Send text</button>
+        </div>
+        <div id="selection" hidden></div>
+        <input type="file" id="files" hidden multiple>
+      </section>
+      <section class="pair card" aria-labelledby="pair-title">
+        <div class="row">
+          <h2 id="pair-title">Pair a device</h2>
+          <span id="state" role="status"></span>
+        </div>
+        <div id="invite">
+          <p class="desktop">Scan with your other device to connect.</p>
+          <div class="desktop qr" id="qr"><canvas aria-label="Pairing QR code"></canvas></div>
+          <button class="subtle code desktop" id="code" title="Copy pairing code"><span></span><i data-icon="Copy"></i></button>
+          <div class="row controls">
+            <button id="copy" class="outline desktop"><i data-icon="Link"></i>Copy link</button>
+            <button id="scan" class="primary mobile"><i data-icon="ScanLine"></i>Scan QR</button>
+            <button id="show" class="outline mobile"><i data-icon="QrCode"></i>My QR</button>
+            <button id="enter" class="outline"><i data-icon="Keyboard"></i>Enter code</button>
+          </div>
+        </div>
+        <div id="pair-detail" hidden></div>
+      </section>
+    </div>
+    <section class="activity card" aria-label="Transfers">
+      <div class="row">
+        <h2>Transfers <span id="count" hidden></span></h2>
+        <button class="subtle" id="clear" hidden>Clear finished</button>
+        <div id="session"><i data-icon="Clock3"></i>This session</div>
+      </div>
+      <div id="history"></div>
+      <div id="empty">
+        <span class="tray"><i data-icon="Inbox"></i></span>
+        <div><strong>No transfers yet</strong><p>Files you send and receive will appear here.</p></div>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap"><i data-icon="ShieldCheck"></i>End-to-end encrypted<span>·</span>No cloud storage</footer>
+  <dialog aria-labelledby="dialog-title">
+    <div class="row">
+      <h2 id="dialog-title"></h2>
+      <button class="icon-btn" id="dismiss" aria-label="Close"><i data-icon="X"></i></button>
+    </div>
+    <div id="dialog-body"></div>
+  </dialog>
+  <div id="notice" role="status" hidden></div>
+</body>
+</html>
