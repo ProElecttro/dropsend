@@ -1,0 +1,29 @@
+<svg viewBox="0 0 420 190" fill="none" xmlns="http://www.w3.org/2000/svg">
+ <defs>
+   <linearGradient id="top" x1="164" y1="77" x2="295" y2="21" gradientUnits="userSpaceOnUse">
+    <stop stop-color="#b2ec52"/><stop offset=".62" stop-color="#dafb85"/><stop offset="1" stop-color="#edffbf"/>
+   </linearGradient>
+   <linearGradient id="wing" x1="252" y1="20" x2="266" y2="149" gradientUnits="userSpaceOnUse">
+    <stop stop-color="#e7ff9f"/><stop offset=".38" stop-color="#baf34b"/><stop offset="1" stop-color="#75c624"/>
+   </linearGradient>
+   <linearGradient id="fold" x1="201" y1="83" x2="228" y2="106" gradientUnits="userSpaceOnUse">
+    <stop stop-color="#419238"/><stop offset="1" stop-color="#1a5632"/>
+   </linearGradient>
+   <radialGradient id="shadow"><stop stop-color="#548337" stop-opacity=".3"/><stop offset="1" stop-color="#7aaa45" stop-opacity="0"/></radialGradient>
+   <path id="star" d="M0-10C1-3 3-1 10 0 3 1 1 3 0 10-1 3-3 1-10 0-3-1-1-3 0-10Z"/>
+ </defs>
+ <ellipse cx="225" cy="171" rx="91" ry="11" fill="url(#shadow)"/>
+ <path d="M6 106C56 181 132 178 134 129 135 104 104 101 96 121 81 160 147 180 191 120" stroke="#497c5c" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 7"/>
+ <g stroke-linejoin="round">
+   <path d="m199 86 12 59 99-123Z" fill="url(#fold)" stroke="#397c34" stroke-width="2"/>
+   <path d="m211 145 9-48 29 17Z" fill="#599d2c" stroke="#397c34" stroke-width="2"/>
+   <path d="m199 87-58-17q-6-2 0-4l167-46q5-1 4 4l-35 121q-2 6-6 2l-53-47 84-73Z" fill="url(#top)" stroke="#538c29" stroke-width="2"/>
+   <path d="m218 100 84-73-103 60-58-17 164-47" fill="url(#top)"/>
+   <path d="m218 100 53 47q4 4 6-2l35-121q0-3-2-3Z" fill="url(#wing)" stroke="#538c29" stroke-width="2"/>
+   <path d="m221 100 88-77-35 122Z" stroke="#e2ff9e" stroke-width="2"/>
+   <path d="m145 68 161-46-107 63Z" stroke="#eaffb8" stroke-width="2"/>
+   <path d="m199 87 105-62" stroke="#508d28" stroke-width="1.5"/>
+ </g>
+ <g fill="#376f40"><use href="#star" transform="translate(163 23) scale(.9)"/><use href="#star" transform="translate(332 105) scale(.7)"/></g>
+ <g fill="#85bc31"><use href="#star" transform="translate(101 66) scale(.64)"/><use href="#star" transform="translate(354 80) scale(1.15)"/><circle cx="174" cy="104" r="2.5"/><circle cx="283" cy="9" r="2"/><circle cx="316" cy="134" r="2.5"/></g>
+</svg>
