@@ -25,7 +25,9 @@ jobs:
           DROPSEND_STRESS: '1'
       - name: Check Android build and package contents
         run: |
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" || ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          fi
           bash android/build.sh
           bash scripts/publish.sh
         # The runner generates a disposable signing key. Release keys stay local.
