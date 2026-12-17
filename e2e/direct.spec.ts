@@ -1,3 +1,5 @@
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import { test, expect, type Page } from '@playwright/test'
 import { createHash, randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -25,7 +27,15 @@ async function join(a:Page,b:Page) {
   await btn(b,'Enter code').click()
   await b.getByLabel('Pairing code').fill(code)
   await btn(b,'Connect').click()
-  await Promise.all([paired(a),paired(b)])
+  try {
+    await Promise.all([paired(a),paired(b)])
+  } catch (error) {
+    // Capture both roles without printing the code or invite URL.
+    for (const [role,page] of [['host',a],['joiner',b]] as const) {
+      console.error(role,await page.locator('#state').innerText(),await page.locator('#pair-detail').innerText())
+    }
+    throw error
+  }
 }
 test('responsive pairing views, validation, file and text staging',async({page},testInfo)=>{
   await page.setViewportSize({width:1380,height:920})
@@ -173,20 +183,52 @@ test('camera denial, manual fallback and cancelling pending requests', async({pa
   await b.close()
 })
 
-test('offline launch caches only static files',async({page,context,baseURL})=>{
+test('offline launch caches only static files',async({page,context,baseURL,browserName})=>{
   await setup(page)
   await page.evaluate(async()=>{ await navigator.serviceWorker.ready })
   await page.reload()
   await ready(page)
   await context.setOffline(true)
-  await page.reload()
-  await expect(btn(page,'Choose files')).toBeVisible()
   await expect(page.locator('#offline')).toBeVisible()
-  const cached=await page.evaluate(async()=>{
+  const cold=await context.newPage()
+  if (browserName === 'webkit') {
+    // Playwright's WebKit blocks offline navigation before service worker
+    // dispatch. Serve the same bytes from a disposable origin and kill it.
+    await context.setOffline(false)
+    const root = new URL(baseURL!)
+    const server = createServer(async (req,res)=>{
+      try {
+        const url = new URL(req.url!,root)
+        if (!url.href.startsWith(root.href)) { res.writeHead(404).end(); return }
+        const remote = await page.request.get(url.href)
+        res.writeHead(remote.status(),{'Content-Type':remote.headers()['content-type'], 'Cache-Control':'no-store'})
+        res.end(await remote.body())
+      } catch { res.writeHead(502).end() }
+    })
+    server.listen(0,'127.0.0.1')
+    await once(server,'listening')
+    const address=server.address()
+    if (!address || typeof address==='string') throw new Error('No loopback port')
+    const local='http://127.0.0.1:'+address.port+root.pathname
+    try {
+      await page.goto(local)
+      await page.evaluate(async()=>{await navigator.serviceWorker.ready})
+    } finally {
+      server.close()
+      server.closeAllConnections()
+    }
+    await cold.goto(local)
+  } else {
+    await cold.goto('./')
+    await expect(cold.locator('#offline')).toBeVisible()
+  }
+  await btn(cold,'Send text').click()
+  await expect(cold.getByLabel('Message')).toBeVisible()
+  const cached=await cold.evaluate(async()=>{
     const keys=await caches.keys()
     return (await (await caches.open(keys[0])).keys()).map(req=>req.url)
   })
-  expect(cached).toContain(baseURL+'index.html')
-  expect(cached.every(url=>url.startsWith(baseURL!) && !url.includes('#'))).toBeTruthy()
+  expect(cached).toContain(cold.url()+'index.html')
+  expect(cached.every(url=>url.startsWith(cold.url()) && !url.includes('#'))).toBeTruthy()
   await context.setOffline(false)
 })

@@ -23,11 +23,11 @@ jobs:
       - run: npm test
         env:
           DROPSEND_STRESS: '1'
-      - run: npx playwright install --with-deps chromium --only-shell
-      - run: npm run e2e
       - name: Check Android build and package contents
         run: |
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
           bash android/build.sh
           bash scripts/publish.sh
         # The runner generates a disposable signing key. Release keys stay local.
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: npm run e2e
