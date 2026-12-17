@@ -1,7 +1,7 @@
 {
-  "name":"DropSend — Direct file transfer",
+  "name":"DropSend — Encrypted file transfer",
   "short_name":"DropSend",
-  "description":"Pair two devices and send files directly between them.",
+  "description":"Pair two devices and send encrypted files between them.",
   "start_url":"./",
   "scope":"./",
   "display":"standalone",

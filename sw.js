@@ -1,7 +1,7 @@
 
 const prefix = 'dropsend:' + self.registration.scope + ':'
-const cache = prefix + '128810bae8c75be3'
-const assets = ["./app.webmanifest","./assets/browser-B3zfisOb.js","./assets/dm-sans-latin-ext-wght-normal-BOFOeGcA.woff2","./assets/dm-sans-latin-wght-normal-Xz1IZZA0.woff2","./assets/index-B8GiQBXW.js","./assets/index-C24SsNmQ.css","./assets/jsQR-SRNuxa04.js","./flight.svg","./icon-192.png","./icon-512.png","./index.html","./mark.svg","./maskable.png"]
+const cache = prefix + '7d70042d260d799c'
+const assets = ["./app.webmanifest","./assets/dm-sans-latin-ext-wght-normal-BOFOeGcA.woff2","./assets/dm-sans-latin-wght-normal-Xz1IZZA0.woff2","./assets/index-C24SsNmQ.css","./assets/index-C7QgZ5UG.js","./assets/jsQR-DTGz5Vjv.js","./assets/zip-native-DHb-JJCV.js","./flight.svg","./icon-192.png","./icon-512.png","./index.html","./mark.svg","./maskable.png"]
 self.addEventListener('install', e => e.waitUntil(caches.open(cache).then(c => c.addAll(assets))))
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys =>
   Promise.all(keys.filter(k => k.startsWith(prefix) && k !== cache).map(k => caches.delete(k))))))
