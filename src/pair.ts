@@ -59,7 +59,9 @@ function render(next: LinkState, reason?:string) {
     $('#code span').textContent = formatCode(code)
     if ($('#my-qr')) showQR()
   } else if (paired) {
-    panel('LaptopMinimalCheck','Ready to transfer','Send files in either direction. Keep both devices open while transferring.',
+    panel('LaptopMinimalCheck','Ready to transfer',reason==='relay'
+      ? 'Encrypted HTTPS relay · Keep both devices open. Mobile data usage applies.'
+      : 'Direct connection · Keep both devices open while transferring.',
       '<button class="outline" id="disconnect">Disconnect</button>')
     $('#disconnect').onclick = disconnect
   } else if (closed) {
@@ -71,7 +73,7 @@ function render(next: LinkState, reason?:string) {
   } else {
     const reconnect = state==='reconnecting'
     panel('LoaderCircle',reconnect?'Restoring connection':'Connecting…',
-      reconnect?'Keep both devices open to resume the transfer.':'Contacting the pairing service…',
+      reconnect?'Keep both devices open to resume the transfer.':reason || 'Contacting the pairing service…',
       role==='join'||reconnect ? '<button class="outline" id="disconnect">Cancel</button>' :
       '<button class="outline" id="join-again">Enter code</button>')
     if ($('#disconnect')) $('#disconnect').onclick = disconnect

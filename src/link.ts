@@ -1,3 +1,4 @@
+import { Relay, relayPath } from './relay'
 import { Peer, type DataConnection, type PeerJSOption } from 'peerjs'
 
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
@@ -39,7 +40,7 @@ function signalOptions(): PeerJSOption {
   return {
     ...(server && { host: server.hostname, port: Number(server.port) || (secure ? 443 : 80), path: server.pathname }),
     secure,
-    // Override PeerJS defaults. Never relay files or ship TURN credentials.
+    // Direct ICE first. HTTPS fallback is handled after signaling.
     config: { iceServers: server ? [] : [{ urls: 'stun:stun.l.google.com:19302' }] },
   }
 }
@@ -110,6 +111,7 @@ export class DeviceLink {
   private me?: Identity
   private pinned?: Uint8Array
   private peer?: Peer
+  private relay?: Relay
   private connection?: DataConnection
   private goodbye?: () => Promise<void>
   private deadline?: Timer
@@ -143,7 +145,7 @@ export class DeviceLink {
     }
     this.deadline = this.role === 'host'
       ? setTimeout(() => this.finish('expired', 'This invitation expired. Create a new code.'), this.expiresAt - Date.now())
-      : setTimeout(() => this.finish('error', 'No direct connection. Check the code and try the same Wi-Fi.'), 25_000)
+      : setTimeout(() => this.finish('error', 'Pairing timed out. Check both connections and try a fresh code.'), 40_000)
     identity(this.code).then(me => {
       this.me = me
       this.connect()
@@ -164,12 +166,16 @@ export class DeviceLink {
     this.peer = undefined
     this.connection = undefined
     if (this.state === 'connected') this.engine.detach()
+    const relay=this.relay
+    this.relay=undefined
+    if (relay && (!this.goodbye || detail)) relay.close()
     if (this.goodbye && !detail) {
       // Allow a deliberate disconnect to reach the other side. A crashed or
       // suspended tab instead triggers automatic recovery there.
-      const timer = setTimeout(() => peer?.destroy(), 1000)
-      this.goodbye().catch(() => {}).finally(() => {
+      const timer = setTimeout(() => { relay?.close(); peer?.destroy() }, relay ? 5000 : 1000)
+      this.goodbye().then(()=>relay?.finish()).catch(() => {}).finally(() => {
         clearTimeout(timer)
+        relay?.close()
         setTimeout(() => peer?.destroy(), 200)
       })
     } else peer?.destroy()
@@ -185,6 +191,8 @@ export class DeviceLink {
     this.peer = undefined
     this.connection = undefined
     this.goodbye = undefined
+    this.relay?.close()
+    this.relay = undefined
     peer?.destroy()
     if (this.state === 'connected') {
       this.engine.detach()
@@ -211,6 +219,7 @@ export class DeviceLink {
     this.timeout = setTimeout(retry, 12_000)
     peer.on('error', error => {
       if (peer !== this.peer || this.state === 'connected') return
+      if (this.connection && error.type==='webrtc') return
       if (error.type === 'browser-incompatible') this.finish('error', 'This browser cannot open a WebRTC connection.')
       else if (error.type === 'peer-unavailable' && !this.pinned && this.failures > 0) {
         this.finish('error', 'Device unavailable. Check the code and keep the invitation open.')
@@ -235,7 +244,7 @@ export class DeviceLink {
         this.failures = 0
         if (!this.pinned) this.change('waiting')
       } else {
-        const connection = peer.connect(me.id, { reliable: true, serialization: 'raw' })
+        const connection = peer.connect(me.id, { reliable: true, serialization: 'raw', metadata:{fallback:true} })
         if (connection) this.negotiate(connection, me)
       }
     })
@@ -243,30 +252,65 @@ export class DeviceLink {
 
   private negotiate(connection: DataConnection, me: Identity) {
     this.connection = connection
-    const current = () => connection === this.connection
+    let generation = 0
+    const current = () => this.connection === connection
     const drop = () => { if (current()) this.reconnect() }
-    this.timeout = setTimeout(drop, 16_000)
-    connection.on('close', drop)
-    connection.on('error', drop)
+    const fallback = async () => {
+      if (!current() || this.relay || this.state==='connected') return
+      if (!connection.metadata?.fallback || !connection.connectionId) return drop()
+      const id = ++generation
+      clearTimeout(this.timeout)
+      this.timeout = setTimeout(drop, 26_000)
+      this.change(this.pinned?'reconnecting':'connecting', 'Trying encrypted HTTPS relay…')
+      const path = await relayPath(this.code,connection.connectionId)
+      if (!current() || id!==generation) return
+      const relay=this.relay=new Relay(path,this.role==='host',drop)
+      const receive=this.handshake(me,()=>current() && this.relay===relay,drop,
+        data=>relay.send(data),'relay')
+      relay.start(receive)
+    }
+    const failed = () => {
+      if (!current() || this.relay) return
+      if (this.state==='connected' || !connection.metadata?.fallback) drop()
+      else if (generation===0) void fallback().catch(drop)
+    }
+    this.timeout=setTimeout(()=>void fallback().catch(drop),7000)
+    connection.on('close',failed)
+    connection.on('error',failed)
     connection.on('iceStateChanged', state => {
-      if (!current() || this.state !== 'connected') return
+      if (!current() || this.relay || this.state !== 'connected') return
       clearTimeout(this.timeout)
       if (state === 'disconnected') this.timeout = setTimeout(drop, 4_000)
     })
+    let receive: ((buffer:ArrayBuffer)=>Promise<void>) | undefined
+    let queuedBytes=0
+    let incoming=Promise.resolve()
+    const open = () => {
+      if (!current() || generation || receive) return
+      receive=this.handshake(me,()=>current() && generation===0,failed,
+        data=>write(connection.dataChannel,data),'direct')
+    }
+    connection.on('open',open)
+    connection.on('data', data => {
+      if (!current() || generation) return
+      if (!receive && connection.dataChannel?.readyState==='open') open()
+      if (!receive || !(data instanceof ArrayBuffer) || data.byteLength > MAX_FRAME + 17 ||
+          (queuedBytes += data.byteLength + 64) > 4 * 1024 * 1024) return drop()
+      incoming=incoming.then(()=>receive!(data)).catch(failed).finally(()=>{ queuedBytes-=data.byteLength+64 })
+    })
+  }
 
+  private handshake(me:Identity,current:()=>boolean,drop:()=>void,writeFrame:(data:ArrayBuffer)=>Promise<void>,route:'direct'|'relay') {
     const hello = crypto.getRandomValues(new Uint8Array(HELLO_BYTES))
     hello.set(me.publicKey)
-    connection.on('open', () => {
-      if (current()) void write(connection.dataChannel, hello.buffer).catch(drop)
-    })
-
+    void writeFrame(hello.buffer).catch(drop)
     let keys: Awaited<ReturnType<typeof trafficKeys>>
     let remoteKey: Uint8Array
-    let tx = 0, rx = 0, queuedBytes = 0
+    let tx = 0, rx = 0
     // WebCrypto operations are asynchronous. Serialize in both directions so
     // overlapping offers, ACKs and file chunks can never overtake one another.
     let outgoing = Promise.resolve()
-    let incoming = Promise.resolve()
+
     const send = (kind: number, frame?: Uint8Array) => {
       outgoing = outgoing.then(async () => {
         if (!current() && kind !== BYE) throw new Error('Channel replaced')
@@ -274,7 +318,7 @@ export class DeviceLink {
         payload[0] = kind
         if (frame) payload.set(frame, 1)
         const encrypted = await crypto.subtle.encrypt(counter(tx++), keys.tx, payload)
-        await write(connection.dataChannel, encrypted)
+        await writeFrame(encrypted)
       })
       void outgoing.catch(drop)
       return outgoing
@@ -301,26 +345,20 @@ export class DeviceLink {
         this.failures = 0
         this.goodbye = () => send(BYE)
         this.engine.attach(frame => send(DATA, frame))
-        this.change('connected')
+        this.change('connected',route)
       } else if (payload.length === 1 && payload[0] === BYE) {
         this.finish('closed', 'The other device disconnected.')
       } else if (payload.length > 1 && payload[0] === DATA) {
-        this.engine.receive(payload.subarray(1))
+        await this.engine.receive(payload.subarray(1))
       } else throw new Error('Unexpected frame')
     }
-    connection.on('data', data => {
+    return (data:ArrayBuffer) => read(data).catch(()=>{
       if (!current()) return
-      if (!(data instanceof ArrayBuffer) || data.byteLength > MAX_FRAME + 17 ||
-          (queuedBytes += data.byteLength + 64) > 4 * 1024 * 1024) {
-        drop()
-        return
-      }
-      incoming = incoming.then(() => read(data)).catch(() => {
-        if (!current()) return
-        if (this.state === 'connected') this.finish('error', 'Received invalid data. Pair again to restart.')
-        else if (!this.pinned && this.role === 'join') this.finish('error', 'Could not verify the invitation.')
-        else drop()
-      }).finally(() => { queuedBytes -= data.byteLength + 64 })
+      if (this.state==='connected') this.finish('error','Received invalid data. Pair again to restart.')
+      // Both endpoints must abandon a broken direct handshake consistently.
+      // Fallback creates fresh challenges and requires a new valid proof.
+      else if (route==='relay' && !this.pinned && this.role==='join') this.finish('error','Could not verify the invitation.')
+      else drop()
     })
   }
 }

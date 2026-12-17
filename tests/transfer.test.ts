@@ -1,14 +1,14 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { setImmediate } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
-import { MAX_BYTES, MAX_FILES, TransferEngine, type Transfer } from '../src/transfer'
+import { MAX_FILES, TransferEngine, type Transfer } from '../src/transfer'
 
 const encode = (msg: object) => new TextEncoder().encode(JSON.stringify(msg))
 const parse = (frame: Uint8Array) => JSON.parse(new TextDecoder().decode(frame))
 const digest = (data: Uint8Array) => createHash('sha256').update(data).digest('hex')
 const contents = (size: number) => Uint8Array.from({ length: size }, (_, i) => i * 17 + 13)
 const file = (size = 5000) => new File([contents(size)], 'test.bin')
-const tag = (frame: Uint8Array) => frame[0] === 1 ? 'data' : parse(frame).kind
+const tag = (frame: Uint8Array) => frame[0] === 1 || frame[0] === 2 ? 'data' : parse(frame).kind
 
 function pair() {
   const left = new Map<string, Transfer>()
@@ -52,6 +52,45 @@ function pair() {
 }
 
 describe('transfer protocol', () => {
+  it('transfers 1,000 distinct files with wide indices and one consent', async () => {
+    const p = pair()
+    const values = Array.from({length:1000}, (_, i) => Buffer.from('file-'+i))
+    const id = p.sender.offer(values.map((bytes,i) => new File([bytes], i+'.txt')))
+    await p.settle()
+    expect(p.received(id).status).toBe('offered')
+    p.receiver.accept(id)
+    await p.settle()
+    expect(p.sent(id).status).toBe('completed')
+    expect(p.received(id).files.map(f => f.sha256)).toEqual(values.map(digest))
+    expect(await p.received(id).files[999].file!.text()).toBe('file-999')
+  })
+
+  it('uses a wide offset for a file over 4 GiB and rejects a wrapped offset', async () => {
+    const p = pair()
+    const source = file(32768)
+    Object.defineProperty(source, 'size', {value:2**32+1})
+    const id = p.sender.offer([source])
+    await p.settle()
+    let first: Uint8Array | undefined
+    p.forward = frame => { first ??= frame; p.sender.pause(id) }
+    p.receiver.accept(id)
+    await p.settle()
+    expect(first![0]).toBe(2)
+    new DataView(first!.buffer).setBigUint64(19, 2n**32n)
+    expect(() => p.receiver.receive(first!)).toThrow(/Invalid/)
+    p.receiver.cancel(id)
+    await p.settle()
+    expect(p.sent(id).status).toBe('cancelled')
+  })
+
+  it('rejects missing or out-of-order manifest pages before requesting consent', () => {
+    const p = pair()
+    const offer = { kind:'offer', id:'b'.repeat(32), paused:false, files:[{name:'file',size:0}] }
+    expect(() => p.receiver.receive(encode({...offer, start:100}))).toThrow()
+    expect(() => p.receiver.receive(encode({...offer, more:true}))).toThrow()
+    expect(p.received(offer.id)).toBeUndefined()
+  })
+
   it('waits for consent and verifies a multi-window batch including an empty file', async () => {
     const p = pair()
     const data = contents(2_500_100)
@@ -205,7 +244,7 @@ describe('transfer protocol', () => {
     expect(p.received(id).files[0]?.sha256).toBe(digest(contents(1_800_001)))
   })
 
-  const mebibytes = process.env.DROPSEND_STRESS === '1' ? 256 : 8
+  const mebibytes = process.env.DROPSEND_STRESS === '1' ? 320 : 8
   it(`reassembles ${mebibytes} MiB across ten interrupted sends with independent digest verification`, async () => {
     const p = pair()
     const seed = randomBytes(1024 * 1024)
@@ -339,7 +378,7 @@ describe('transfer protocol', () => {
     expect(() => p.sender.offer(Array(MAX_FILES + 1).fill(file()))).toThrow()
     const id = 'b'.repeat(32)
     const offer = { kind: 'offer', id, paused: false }
-    for (const size of [-1, null, '4', MAX_BYTES + 1, 1.5]) {
+    for (const size of [-1, null, '4', Number.MAX_SAFE_INTEGER + 1, 1.5]) {
       expect(() => p.receiver.receive(encode({ ...offer, files: [{ name: 'f', size }] }))).toThrow()
     }
     for (const frame of [new Uint8Array(), new Uint8Array(32769), new Uint8Array([1]), encode({ id, kind: 'weird' })]) {

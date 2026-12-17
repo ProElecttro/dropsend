@@ -90,6 +90,8 @@ public final class MainActivity extends Activity {
         port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
             @Override public void onMessage(WebMessagePort port, WebMessage message) {
                 if ("background".equals(message.getData())) moveTaskToBack(true);
+                else if ("sending".equals(message.getData())) web.setKeepScreenOn(true);
+                else if ("idle".equals(message.getData())) web.setKeepScreenOn(false);
                 else documents.receive(message.getData());
             }
         });

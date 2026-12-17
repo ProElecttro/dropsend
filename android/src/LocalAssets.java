@@ -42,7 +42,7 @@ final class LocalAssets extends WebViewClient {
         Uri url = request.getUrl();
         if (request.isForMainFrame() && !INDEX.equals(url.toString())) return missing();
         if (!isLocal(url)) {
-            if ("https".equals(url.getScheme()) && "0.peerjs.com".equals(url.getHost())) return null;
+            if ("https".equals(url.getScheme()) && ("0.peerjs.com".equals(url.getHost()) || "ppng.io".equals(url.getHost()))) return null;
             return missing();
         }
         String path = url.getEncodedPath();
@@ -62,7 +62,7 @@ final class LocalAssets extends WebViewClient {
                 headers.put("Content-Security-Policy", "default-src 'self'; script-src 'self'; "
                         + "style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; "
                         + "media-src 'self' blob:; worker-src 'self' blob:; "
-                        + "connect-src 'self' https://0.peerjs.com wss://0.peerjs.com; "
+                        + "connect-src 'self' https://0.peerjs.com wss://0.peerjs.com https://ppng.io; "
                         + "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
             }
             String ext = path.substring(path.lastIndexOf('.') + 1);

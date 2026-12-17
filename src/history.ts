@@ -1,12 +1,13 @@
 import { $, dialog, escapeText, fileRow, icon, modal, notice, size } from './view'
-import { archive, save } from './files'
-import { MAX_BYTES, type Transfer, type TransferEngine } from './transfer'
+import { saveArchive, save } from './files'
+import type { Transfer, TransferEngine } from './transfer'
 
 const list = $('#history')
 type Record = { t: Transfer; el: HTMLElement }
 const items = new Map<string, Record>()
 const active = (t: Transfer) => ['offered','paused','transferring'].includes(t.status)
 export const hasActive = () => [...items.values()].some(({t})=>active(t))
+export const transferring = () => [...items.values()].some(({t})=>t.status==='transferring')
 export const sending = () => [...items.values()].some(({t})=>active(t) && t.direction==='send')
 export const unsaved = () => [...items.values()].some(({t})=>t.files.some(f=>f.file))
 
@@ -73,7 +74,7 @@ function render({t,el}: Record) {
     actions += btn('cancel','Cancel')
   } else if (complete && incoming) {
     if (!multiple) actions = btn('0',icon('Download')+'Save file',true)
-    else if (!window.DropSendAndroid || t.total + 65536 < MAX_BYTES) actions = btn('zip',icon('Download')+'Save ZIP',true)
+    else actions = btn('zip',icon('Download')+'Save ZIP',true)
   }
 
   const expanded = $('details',el)?.hasAttribute('open') || (incoming && (pending || complete) && multiple)
@@ -117,8 +118,7 @@ export function updateTransfer(t:Transfer, engine:TransferEngine) {
           await navigator.clipboard.writeText(current.files[+hash].sha256!)
           notice('SHA-256 copied')
         } else if (action==='zip') {
-          const zip = await archive(current.files)
-          await save(zip, 'DropSend-'+current.id.slice(0,8)+'.zip')
+          await saveArchive(current.files, 'DropSend-'+current.id.slice(0,8)+'.zip')
         } else if (action !== undefined) {
           const item = current.files[+action]
           if (item.file) await save(item.file,item.name)

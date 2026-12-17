@@ -37,12 +37,29 @@ test('only accepts the native channel, queues early invites, and delivers once',
   assert.deepEqual(invites, [link]);
 });
 
+test('only keeps the screen awake during active transfers and saves', async () => {
+  const { app, connect, emit, messages } = create();
+  app.setTransferring(true);
+  connect();
+  await new Promise(setImmediate);
+  assert.deepEqual(messages, ['sending']);
+  const save = app.save(new Blob(), 'empty');
+  await new Promise(setImmediate);
+  app.setTransferring(false);
+  await emit('ok');
+  assert.ok(!messages.includes('idle'));
+  await emit('ok');
+  await save;
+  assert.equal(messages.pop(), 'idle');
+});
+
 test('saves binary blocks with bounded memory and only one pending write', async () => {
   const { app, connect, emit, messages } = create();
   const payload = randomBytes(192 * 1024 * 2 + 13);
   const save = app.save(new Blob([payload]), 'test.bin');
   connect();
   await new Promise(setImmediate);
+  assert.equal(messages.shift(), 'sending');
   assert.deepEqual(JSON.parse(messages.shift()), { name: 'test.bin', size: payload.length });
   await assert.rejects(app.save(new Blob(), 'busy'), /Finish saving/);
   const chunks = [];
@@ -69,6 +86,7 @@ test('reports cancellation and failed writes, then accepts empty files', async (
     await new Promise(setImmediate);
     await emit(response);
     await rejected;
+    assert.equal(messages.pop(), 'idle');
     assert.equal(messages.pop(), 'abort');
   }
   const saved = app.save(new Blob(), 'empty');
@@ -98,7 +116,7 @@ test('accepts shared files with and without size metadata, preserving bytes', as
   assert.deepEqual(messages, ['shared']);
 });
 
-test('aborts truncated and oversized shares without forwarding partial data', async () => {
+test('aborts truncated shares including large declared sizes without forwarding partial data', async () => {
   let requests = 0;
   const { app, connect, emit, messages } = create(async () => {
     requests++;
@@ -111,7 +129,7 @@ test('aborts truncated and oversized shares without forwarding partial data', as
     await emit(JSON.stringify({ files: [{ path: '/share/1', name: 'x', size }] }));
     assert.equal(messages.shift(), 'unreadable');
   }
-  assert.equal(requests, 1);
+  assert.equal(requests, 2);
   assert.equal(delivered, false);
 });
 

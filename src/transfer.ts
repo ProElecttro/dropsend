@@ -1,8 +1,8 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 
-export const MAX_BYTES = 256 * 1024 * 1024
-export const MAX_FILES = 100
+export const MAX_FILES = 1000
+const PAGE = 100
 
 export type Direction = 'send' | 'receive'
 export type TransferStatus = 'offered' | 'transferring' | 'paused' | 'completed' | 'declined' | 'cancelled' | 'failed'
@@ -26,11 +26,11 @@ export interface Transfer {
 }
 
 // Reliable, ordered channel. Control frames are UTF-8 JSON. Binary frames have
-// a one-byte tag, 16-byte batch ID, one-byte file index and big-endian offset.
+// a tag, 16-byte batch ID, file index and big-endian offset. Preserve the
+// original layout for small transfers and widen both fields for large batches.
 const FRAME = 32768
 const HEADER = 22
-const CHUNK = FRAME - HEADER
-const WINDOW = 32 * CHUNK
+const WIDE_HEADER = 27
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 type Send = (frame: Uint8Array) => Promise<void>
@@ -39,6 +39,7 @@ type Stop = 'cancelled' | 'declined' | 'failed'
 type Hash = ReturnType<typeof sha256.create>
 
 interface Batch extends Transfer {
+  header: number
   index: number
   offset: number
   hash: Hash
@@ -82,7 +83,7 @@ function manifest(input: unknown): TransferFile[] {
   return input.map(item => {
     check(typeof item?.name === 'string' && Number.isSafeInteger(item.size) && item.size >= 0)
     total += item.size
-    if (total > MAX_BYTES) throw new Error('Choose up to 256 MiB per transfer.')
+    check(Number.isSafeInteger(total))
     return { name: safeName(item.name), size: item.size }
   })
 }
@@ -91,6 +92,7 @@ function createBatch(id: string, direction: Direction, files: TransferFile[]): B
   return {
     id, direction, files, status: 'offered', bytes: 0, total: files.reduce((sum, f) => sum + f.size, 0),
     pausedByMe: false, pausedByPeer: false, rate: 0, measured: 0, timestamp: performance.now(),
+    header: files.length > 256 || files.some(f => f.size > 0xffffffff) ? WIDE_HEADER : HEADER,
     index: 0, offset: 0, sent: 0, acknowledged: 0, hash: sha256.create(), checkpoints: new Map(),
     parts: [], chunks: [], synced: false,
   }
@@ -105,6 +107,7 @@ export class TransferEngine {
   private outgoing?: Batch
   private incoming?: Batch
   private link?: Link
+  private pages?: {id:string; files:TransferFile[]}
 
   constructor(private readonly update: (transfer: Transfer) => void) {}
 
@@ -119,6 +122,7 @@ export class TransferEngine {
   }
 
   detach() {
+    this.pages = undefined
     this.link = undefined
     for (const batch of [this.outgoing, this.incoming]) {
       if (!batch || !active(batch)) continue
@@ -226,7 +230,9 @@ export class TransferEngine {
 
   private advertise(b: Batch) {
     const files = b.files.map(({ name, size }) => ({ name, size }))
-    this.control(b, 'offer', { files, paused: b.pausedByMe })
+    for (let start=0; start<files.length; start+=PAGE) {
+      this.control(b, 'offer', { files:files.slice(start,start+PAGE), start, more:start+PAGE<files.length, paused:b.pausedByMe })
+    }
   }
 
   private ready(b: Batch) {
@@ -236,12 +242,30 @@ export class TransferEngine {
   /** Throws on protocol violations. The caller should close that link. */
   receive(frame: Uint8Array) {
     check(this.link && frame.length > 0 && frame.length <= FRAME)
-    if (frame[0] === 1) return this.data(frame)
+    if (frame[0] === 1 || frame[0] === 2) return this.data(frame)
     check(frame[0] === 123)
     const msg = JSON.parse(decoder.decode(frame))
     const { kind, id, paused, reason, bytes, index, offset } = msg
     check(typeof id === 'string' && /^[0-9a-f]{32}$/.test(id))
-    if (kind === 'offer') return this.incomingOffer(id, manifest(msg.files), paused)
+    if (kind === 'offer') {
+      const start = msg.start ?? 0
+      const page = manifest(msg.files)
+      check(page.length <= PAGE && typeof paused === 'boolean')
+      check(msg.more === undefined || typeof msg.more === 'boolean')
+      if (start===0) {
+        check(!this.pages)
+        this.pages={id,files:[]}
+      }
+      const pages=this.pages
+      check(pages?.id === id && start === pages.files.length && start + page.length <= MAX_FILES)
+      pages.files.push(...page)
+      if (msg.more === true) {
+        check(page.length === PAGE && pages.files.length < MAX_FILES)
+        return
+      }
+      this.pages=undefined
+      return this.incomingOffer(id,manifest(pages.files),paused)
+    }
     check(['ready', 'ack', 'end', 'pause', 'stop', 'done'].includes(kind))
     const b = this.find(id)
     // In-flight messages can arrive after local cancellation or a new batch.
@@ -264,7 +288,7 @@ export class TransferEngine {
         check(Number.isInteger(index) && index >= 0 && index < b.files.length)
         const file = b.files[index]!
         check(Number.isInteger(offset) && offset >= 0 && offset <= file.size)
-        check(offset === file.size || offset % CHUNK === 0)
+        check(offset === file.size || offset % (FRAME - b.header) === 0)
         const received = b.files.slice(0, index).reduce((sum, f) => sum + f.size, offset)
         check(index <= b.index && received >= b.bytes && received <= b.sent)
         const hash = offset ? b.checkpoints.get(received) : sha256.create()
@@ -326,7 +350,7 @@ export class TransferEngine {
     b.pumping = link
     try {
       while (this.link === link && b.synced && b.status === 'transferring' &&
-             b.index < b.files.length && b.sent - b.bytes < WINDOW) {
+             b.index < b.files.length && b.sent - b.bytes < (FRAME - b.header) * 32) {
         const item = b.files[b.index]!
         if (b.offset === item.size) {
           item.sha256 = bytesToHex(b.hash.digest())
@@ -335,16 +359,22 @@ export class TransferEngine {
           await this.control(b, 'end', { index: b.index++, sha256: item.sha256 })
           continue
         }
-        const length = Math.min(CHUNK, item.size - b.offset)
+        const length = Math.min(FRAME - b.header, item.size - b.offset)
         const payload = new Uint8Array(await item.file!.slice(b.offset, b.offset + length).arrayBuffer())
         if (this.link !== link || b.status !== 'transferring') return
         if (payload.length !== length) throw new Error('Short file read')
-        const frame = new Uint8Array(HEADER + length)
-        frame[0] = 1
+        const frame = new Uint8Array(b.header + length)
+        frame[0] = b.header === HEADER ? 1 : 2
         frame.set(hexToBytes(b.id), 1)
-        frame[17] = b.index
-        new DataView(frame.buffer).setUint32(18, b.offset)
-        frame.set(payload, HEADER)
+        const view = new DataView(frame.buffer)
+        if (b.header === HEADER) {
+          frame[17] = b.index
+          view.setUint32(18, b.offset)
+        } else {
+          view.setUint16(17,b.index)
+          view.setBigUint64(19,BigInt(b.offset))
+        }
+        frame.set(payload, b.header)
         b.offset += length
         b.sent += length
         b.hash.update(payload)
@@ -362,11 +392,13 @@ export class TransferEngine {
     check(frame.length > HEADER)
     const b = this.incoming
     if (!b || !active(b) || b.id !== bytesToHex(frame.subarray(1, 17))) return
-    check(b.synced && b.status !== 'offered' && b.index === frame[17])
-    check(new DataView(frame.buffer, frame.byteOffset).getUint32(18) === b.offset)
-    const payload = frame.subarray(HEADER)
+    const view = new DataView(frame.buffer,frame.byteOffset,frame.byteLength)
+    check(b.synced && b.status !== 'offered' && frame.length > b.header)
+    if (b.header === HEADER) check(frame[0]===1 && b.index===frame[17] && view.getUint32(18)===b.offset)
+    else check(frame[0]===2 && b.index===view.getUint16(17) && view.getBigUint64(19)===BigInt(b.offset))
+    const payload = frame.subarray(b.header)
     const remaining = b.files[b.index]!.size - b.offset
-    check(payload.length === Math.min(CHUNK, remaining))
+    check(payload.length === Math.min(FRAME - b.header, remaining))
     b.hash.update(payload)
     b.chunks.push(new Uint8Array(payload).buffer)
     // Compact completed chunks into immutable Blob segments to avoid building
@@ -377,7 +409,7 @@ export class TransferEngine {
     }
     b.offset += payload.length
     b.bytes += payload.length
-    if (b.bytes - b.acknowledged >= 8 * CHUNK) {
+    if (b.bytes - b.acknowledged >= 8 * (FRAME - b.header)) {
       b.acknowledged = b.bytes
       this.control(b, 'ack', { bytes: b.bytes })
     }

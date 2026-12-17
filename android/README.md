@@ -21,12 +21,12 @@ Install the signed APK on a connected test device with `adb install -r android/D
 
 ## What the Android integration does
 
-- Choose one or more files through the system picker, or use Android Share from a gallery, file manager or text selection. Shared items are staged for review before sending.
+- Choose one or more files through the system picker, or use Android Share from a gallery, file manager or text selection. Shared items are staged for review before sending. Add up to 1,000 files per batch using multiple selections if necessary. Update the other device as well. Temporary device storage and WebView memory still constrain large transfers.
 - Scan a QR using the optional camera permission or enter a code manually. The app accepts `dropsend://join/<code>` and can receive a shared DropSend invite URL. HTTPS links may open in the browser depending on Android link settings.
 - Choose exactly where to save a received file through the system document picker. Closing that picker cancels the save. Saved files remain in the chosen folder independently of the app.
 - No blanket storage access is requested. The APK grants a message port only to its local HTTPS origin. Shared files are exposed through single-use local URLs. Saves send at most one 192 KiB data block at a time to the native writer.
 
-The default configuration allows PeerJS signaling at `0.peerjs.com`. For a custom deployment, keep the client invite URL, Android intent filter and parser, and the network allowlist in `src/LocalAssets.java` consistent.
+The default configuration allows PeerJS signaling at `0.peerjs.com` and encrypted HTTPS relay traffic at `ppng.io`. For a custom deployment, keep the client invite URL, Android intent filter and parser, and the network allowlist in `src/LocalAssets.java` consistent.
 
 ## Device checks
 

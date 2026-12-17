@@ -4,6 +4,7 @@ declare global {
   interface Window {
     DropSendAndroid?: {
       save(blob: Blob, name:string): Promise<void>
+      setTransferring(active:boolean): void
       onLink(cb:(value:string)=>void): void
       onShare(cb:(files:File[])=>void): void
     }
@@ -35,27 +36,27 @@ export function uniqueNames(files: readonly {name:string}[]) {
   })
 }
 
-export async function archive(files: TransferFile[]) {
-  const { Zip, ZipPassThrough } = await import('fflate')
-  const blobs: Blob[] = []
-  const names = uniqueNames(files)
-  let error: Error | null = null
-  const zip = new Zip((err, chunk) => {
-    if (err) error = err
-    else blobs.push(new Blob([chunk as Uint8Array<ArrayBuffer>]))
-  })
-  for (const [index, item] of files.entries()) {
-    const entry = new ZipPassThrough(names[index])
-    zip.add(entry)
-    const stream = item.file!.stream().getReader()
-    for (;;) {
-      const {done,value} = await stream.read()
-      entry.push(value ?? new Uint8Array(), done)
-      if (error) throw error
-      if (done) break
-    }
+// Use a streaming ZIP64 writer. Large desktop archives can go straight to
+// the chosen file, avoiding a second full-size Blob alongside the originals.
+export async function saveArchive(files: TransferFile[], name: string) {
+  const { showSaveFilePicker } = window as Window & {
+    showSaveFilePicker?: (options:{suggestedName:string})=>Promise<FileSystemFileHandle>
   }
-  zip.end()
-  if (error) throw error
-  return new Blob(blobs, {type:'application/zip'})
+  const total=files.reduce((sum,f)=>sum+f.size,0)
+  const destination=total>=128*1024**2 && showSaveFilePicker && !window.DropSendAndroid
+    ? await showSaveFilePicker({suggestedName:name}) : undefined
+  const { BlobReader, BlobWriter, ZipWriter } = await import('@zip.js/zip.js/lib/zip-native.js')
+  const names=uniqueNames(files)
+  const output=await destination?.createWritable()
+  const writer=new ZipWriter(output ?? new BlobWriter('application/zip'),{
+    level:0, useWebWorkers:false, zip64:total+files.length*1024>=2**32,
+  })
+  try {
+    for (const [i,item] of files.entries()) await writer.add(names[i],new BlobReader(item.file!))
+    const blob=await writer.close()
+    if (!output) await save(blob as Blob,name)
+  } catch(error) {
+    await output?.abort().catch(()=>{})
+    throw error
+  }
 }

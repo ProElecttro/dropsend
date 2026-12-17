@@ -27,9 +27,8 @@ import java.util.concurrent.Executors;
 
 final class Documents {
     private static final int PICK = 42, SAVE = 43;
-    private static final int MAX_FILES = 100;
-    private static final long MAX_BYTES = 256L << 20;
-    private static final String CANNOT_SHARE = "Choose up to 100 readable files totaling 256 MiB or less.";
+    private static final int MAX_FILES = 1000;
+    private static final String CANNOT_SHARE = "Choose up to 1,000 readable files.";
     private final MainActivity activity;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Map<String, Uri> shares = new ConcurrentHashMap<>();
@@ -120,7 +119,6 @@ final class Documents {
     private void share(List<Uri> files) {
         try {
             JSONArray entries = new JSONArray();
-            long left = MAX_BYTES;
             for (Uri uri : files) {
                 String name = "Shared file " + (entries.length() + 1);
                 long size = -1;
@@ -133,8 +131,6 @@ final class Documents {
                         if (length >= 0 && !c.isNull(length)) size = c.getLong(length);
                     }
                 }
-                if (size > left) throw new IOException();
-                if (size > 0) left -= size;
                 String type = activity.getContentResolver().getType(uri);
                 String path = "/share/" + UUID.randomUUID();
                 shares.put(path, uri);
@@ -171,7 +167,7 @@ final class Documents {
             try {
                 JSONObject info = new JSONObject(message);
                 remaining = info.getLong("size");
-                if (remaining < 0 || remaining > MAX_BYTES + (1 << 20)) throw new IOException();
+                if (remaining < 0) throw new IOException();
                 Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                         .setType("application/octet-stream")
                         .putExtra(Intent.EXTRA_TITLE, safeName(info.getString("name")));

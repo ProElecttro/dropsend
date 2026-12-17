@@ -1,6 +1,6 @@
 {
   "name": "dropsend",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Direct encrypted file transfers for web and Android, plus a self-hosted photo inbox",
   "main": "server.js",
   "scripts": {
@@ -17,8 +17,8 @@
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",
     "@noble/hashes": "^2.5.0",
+    "@zip.js/zip.js": "^2.27.0",
     "express": "^5.1.0",
-    "fflate": "^0.8.3",
     "jsqr": "^1.4.0",
     "lucide": "^0.475.0",
     "multer": "^2.0.2",
@@ -29,6 +29,7 @@
     "@playwright/test": "^1.58.2",
     "@types/node": "^22.20.5",
     "@types/qrcode": "^1.5.6",
+    "fflate": "^0.8.3",
     "peer": "^1.0.2",
     "typescript": "^5.9.3",
     "vite": "^7.3.8",

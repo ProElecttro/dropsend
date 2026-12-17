@@ -151,7 +151,7 @@ it('does not trust a signaling server routing a different code to the host', asy
     // Either endpoint can reject the proof first. If the host closes before
     // the joiner's decrypt completes, the joiner retries until its deadline.
     await vi.waitFor(() => expect(channels[0]?.closed).toBe(true), { interval: 5 })
-    await vi.advanceTimersByTimeAsync(25_000)
+    await vi.advanceTimersByTimeAsync(40_000)
     expect(other.engine.current()).toBe('error')
     expect(other.engine.states).not.toContain('connected')
     expect(engine.states).not.toContain('connected')
@@ -176,6 +176,15 @@ it('encrypts concurrent frames in order with separate keys per direction and rej
   channel.other.emit('data', first)
   await vi.waitFor(() => expect(host.engine.current()).toBe('error'), { interval: 5 })
   expect(host.engine.receive).toHaveBeenCalledTimes(3)
+})
+
+it('does not restart a handshake if the open event repeats', async () => {
+  const {host,join,channel}=await pair()
+  channel.emit('open')
+  channel.other.emit('open')
+  await join.engine.send!(new Uint8Array([9]))
+  await vi.waitFor(()=>expect(host.engine.receive).toHaveBeenCalledOnce(),{interval:5})
+  expect(channel.wire.map(data=>data.byteLength)).toEqual([97,17,18])
 })
 
 it('holds a saturated send until low water and honors authenticated disconnect', async () => {

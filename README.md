@@ -2,7 +2,7 @@
 
 [Open DropSend](https://proelecttro.github.io/dropsend/) · [Download Android APK](https://proelecttro.github.io/dropsend/DropSend.apk) · [APK checksum](https://proelecttro.github.io/dropsend/DropSend.apk.sha256) · [Protocol and test notes](docs/protocol.md)
 
-Send files between a phone and a computer, or between two browsers. Pair once, then send in either direction. Files travel directly over WebRTC. A dropped connection can resume from the last block the receiver kept.
+Send files between a phone and a computer, or between two browsers. Pair once, then send in either direction. DropSend tries direct WebRTC first. If mobile data and Wi-Fi cannot connect directly, both devices switch to an encrypted HTTPS relay. A dropped connection can resume from the last block the receiver kept.
 
 ![DropSend web client showing a file drop zone and an example pairing code](docs/desktop.png)
 
@@ -10,7 +10,7 @@ Send files between a phone and a computer, or between two browsers. Pair once, t
 
 1. Open [DropSend](https://proelecttro.github.io/dropsend/) on a computer. Open the same page or the Android app on your phone.
 2. On the phone, tap **Scan QR** and point the camera at the computer. You can also choose **Enter code** and type the 16 characters. For phone-to-phone pairing, tap **My QR** on one device.
-3. On either device, choose files, paste text or drop files into the window. Tap **Send**. Review the names and sizes on the other device, then **Accept** or **Decline**.
+3. On either device, choose files, paste text or drop files into the window. Select several items at once or tap **Add files** to build a batch. Tap **Send**. Review the names and sizes on the other device, then **Accept** or **Decline**.
 4. Wait for **SHA-256 verified** and choose **Save file** or **Save ZIP**. Save before closing either app. The session has no server-side inbox.
 
 The Android app bundles the web client with native share, camera and document-picker integration. The [APK](https://proelecttro.github.io/dropsend/DropSend.apk) is signed and distributed directly. On iPhone, open the website in Safari and use **Share → Add to Home Screen**. You can also use two tabs for a quick demo.
@@ -22,8 +22,8 @@ The original DropSend posted photos to a private Express server on a PC over Tai
 | Capability | Direct mode | Original photo inbox |
 | --- | --- | --- |
 | Destination | Another open browser or Android app | Private server's `uploads/` directory |
-| Payload | Files and text, up to 100 files and 256 MiB total per batch | Up to 100 images, 100 MiB each, subject to proxy limits |
-| Connection | PeerJS signaling and direct WebRTC | HTTP on a trusted network or tailnet |
+| Payload | Up to 1,000 files per batch, no app-imposed byte cap | Up to 100 images, 100 MiB each, subject to proxy limits |
+| Connection | PeerJS signaling with WebRTC or encrypted HTTPS fallback | HTTP on a trusted network or tailnet |
 | Recovery | Checkpointed reconnect, manual pause and resume | Retry the upload |
 | Storage | In-session until saved or cleared | Persistent server files |
 
@@ -38,6 +38,7 @@ sequenceDiagram
     B-->>A: Show invitation via QR or code
     A->>S: Request direct connection
     S-->>B: Exchange WebRTC connection details
+    Note over A,B: Try direct WebRTC, then HTTPS relay if necessary
     A->>B: Exchange ephemeral keys and prove invitation
     A->>B: Encrypted manifest with names and sizes
     B->>A: Accept and confirm offset
@@ -58,9 +59,9 @@ sequenceDiagram
 
 Treat the invite as a secret. Anyone who has it can pair first during its ten-minute lifetime. Sharing the link through a messaging app also shares the secret with that app. The cryptographic protocol has automated tests but has not been independently audited. Integrity checks cannot tell you whether a file is safe to open.
 
-Keep both apps open. Reconnection attempts last up to two minutes. Reloading, killing the app or losing its in-memory state requires a fresh transfer. Each received batch stays in memory until you clear it or leave. Large transfers can be constrained by device memory.
+Keep both apps open. Reconnection attempts last up to two minutes. Reloading, killing the app or losing its in-memory state requires a fresh transfer. Update both clients to 2.1 or later for large batches and fallback. The receiver holds temporary file data until you clear it or leave. Available storage, memory, browser quotas and Android picker limits still apply. On supported desktop browsers, ZIPs of 128 MiB or larger stream to a chosen destination. Other clients may need extra temporary space for a ZIP. You can save individual files instead.
 
-[GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages) serves the static app and APK. [PeerServer Cloud](https://peerjs.com/server/getting-started) provides free shared signaling. Google STUN assists address discovery. These services can see network metadata, including IP addresses. No TURN relay is configured. Some corporate, mobile and carrier-grade NAT networks will block direct connections. Try the same Wi-Fi if pairing fails.
+[GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages) serves the static app and APK. [PeerServer Cloud](https://peerjs.com/server/getting-started) provides free shared signaling. Google STUN assists address discovery. If direct pairing stalls for seven seconds, [the relay adapter](src/relay.ts) attempts an encrypted connection through the public [Piping Server](https://github.com/nwtgck/piping-server) at `ppng.io`. The UI shows the active connection. Services can see IP addresses and the relay sees timing and packet sizes. File names and contents are encrypted on the sending device. Public services are best effort and may be unavailable or slow. Both devices need signaling access to pair or reconnect. Carrier data charges may apply.
 
 ## Development
 
@@ -73,7 +74,7 @@ npm ci
 npm run dev
 ```
 
-Open the localhost URL printed by Vite. For an isolated setup, run `npm run signal` in one terminal and `VITE_SIGNAL_URL=http://127.0.0.1:9000/peerjs npm run dev` in another. A custom signaling URL disables external STUN for local tests. Camera and Web Crypto require a secure context such as HTTPS or localhost.
+Open the localhost URL printed by Vite. For isolated development, start `npm run signal` and `node e2e/pipe.mjs` in separate terminals, then run `VITE_SIGNAL_URL=http://127.0.0.1:9000/peerjs VITE_RELAY_URL=http://127.0.0.1:9001 npm run dev`. A custom signaling URL disables external STUN for local tests. Camera and Web Crypto require a secure context such as HTTPS or localhost.
 
 ```sh
 npm run build
@@ -83,7 +84,7 @@ npm run e2e
 DROPSEND_URL=https://proelecttro.github.io/dropsend/ npm run e2e
 ```
 
-Local Playwright serves an isolated production build and a temporary PeerServer. Both runs test service-worker startup offline. See the [verification notes](docs/protocol.md) for test conditions and reproduction steps.
+Local Playwright runs a production build with a temporary PeerServer and loopback relay. Set `DROPSEND_STRESS=1` for the additional 320 MiB browser transfer. Both runs test service-worker startup offline. See the [verification notes](docs/protocol.md) for test conditions and reproduction steps.
 
 ## Release
 

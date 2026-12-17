@@ -1,10 +1,13 @@
 // The APK includes this small adapter before the web app's module entry point.
 (() => {
-  const maxBytes = 256 * 1024 * 1024;
   const blockSize = 192 * 1024;
   let port, pending, onShare, onLink, sharedFiles, invite, busy = false;
   let resolveReady;
   const ready = new Promise(resolve => { resolveReady = resolve; });
+  let transferring = false;
+  function updateScreen() {
+    port.postMessage(transferring || busy ? 'sending' : 'idle');
+  }
 
   function dispatch() {
     if (onLink && invite) {
@@ -20,13 +23,12 @@
   }
 
   // Content providers may omit or misreport the file size. Count the actual
-  // bytes and stop reading if a stream would exceed the batch limit.
+  // bytes and stop reading if a stream exceeds its declared size.
   async function receive(entries) {
-    let remaining = maxBytes;
     const files = [];
     try {
       for (const { path, name, type, size } of entries) {
-        if (size > remaining) throw Error('File too large');
+        let remaining = size;
         const response = await fetch(path, { cache: 'no-store' });
         if (!response.ok) throw Error('Cannot read shared file');
         const reader = response.body.getReader();
@@ -34,8 +36,8 @@
           async pull(controller) {
             const { done, value } = await reader.read();
             if (done) return controller.close();
-            remaining -= value.length;
-            if (remaining < 0) {
+            if (size >= 0) remaining -= value.length;
+            if (size >= 0 && remaining < 0) {
               await reader.cancel();
               throw Error('File too large');
             }
@@ -101,10 +103,11 @@
 
   async function save(blob, name) {
     if (busy) throw Error('Finish saving the current file first.');
-    if (!(blob instanceof Blob) || blob.size > maxBytes + 1024 * 1024) throw Error('Invalid file.');
+    if (!(blob instanceof Blob)) throw Error('Invalid file.');
     busy = true;
     try {
       await ready;
+      updateScreen();
       await exchange(JSON.stringify({ name, size: blob.size }));
       for (let start = 0; start < blob.size; start += blockSize) {
         const bytes = new Uint8Array(await blob.slice(start, start + blockSize).arrayBuffer());
@@ -121,11 +124,17 @@
       throw error;
     } finally {
       busy = false;
+      updateScreen();
     }
   }
 
   window.DropSendAndroid = Object.freeze({
     save,
+    setTransferring(active) {
+      if (transferring === active) return;
+      transferring = active;
+      ready.then(updateScreen);
+    },
     onShare(listener) { onShare = listener; dispatch(); },
     onLink(listener) { onLink = listener; dispatch(); },
   });

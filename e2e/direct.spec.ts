@@ -65,7 +65,7 @@ test('responsive pairing views, validation, file and text staging',async({page},
   await btn(page,'Remove file 1').click()
   await expect(btn(page,'Choose files')).toBeVisible()
   await btn(page,'How it works').click()
-  await expect(page.getByRole('dialog')).toContainText('256 MiB')
+  await expect(page.getByRole('dialog')).toContainText('1,000 files')
 })
 
 test('direct WebRTC, manual pairing, reject, bidirectional transfer, ZIP, disconnect',async({page:a,browser})=>{
@@ -231,4 +231,169 @@ test('offline launch caches only static files',async({page,context,baseURL,brows
   expect(cached).toContain(cold.url()+'index.html')
   expect(cached.every(url=>url.startsWith(cold.url()) && !url.includes('#'))).toBeTruthy()
   await context.setOffline(false)
+})
+
+test('no ICE route uses encrypted HTTPS relay and preserves 1,000 files',async({page:a,browser})=>{
+  test.setTimeout(150000)
+  const b=await browser.newPage({viewport:mobile})
+  const source=randomBytes(1_100_003)
+  const names=Array.from({length:1000},(_,i)=>'private-entry-'+i+'.bin')
+  let packets=0, leaked=false
+  for (const page of [a,b]) {
+    await page.addInitScript(()=>{
+      // No TURN servers are configured, so relay-only ICE cannot connect.
+      window.RTCPeerConnection=class extends RTCPeerConnection {
+        constructor(config?:RTCConfiguration){ super({...config,iceServers:[],iceTransportPolicy:'relay'}) }
+      }
+    })
+    // Chromium may omit a Blob request body in Playwright's network log.
+    // Inspect the bytes handed to fetch, including a known random prefix.
+    await page.exposeFunction('inspectRelay', (found:boolean)=>{
+      packets++
+      leaked ||= found
+    })
+    await page.addInitScript((prefix:string)=>{
+      const request=window.fetch
+      window.fetch=async (url,init)=>{
+        if(String(url).includes('/ds-') && init?.body instanceof Blob) {
+          const bytes=new TextDecoder().decode(await init.body.arrayBuffer())
+          await (window as any).inspectRelay(bytes.includes('private-entry-') || bytes.includes(prefix))
+        }
+        return request(url,init)
+      }
+    },new TextDecoder().decode(source.subarray(0,100)).slice(3,-3))
+  }
+  await setup(a)
+  await join(a,b)
+  await expect(a.locator('#pair-detail')).toContainText('HTTPS relay')
+  await b.locator('#files').setInputFiles(names.map((name,i)=>({name,mimeType:'application/octet-stream',buffer:i?Buffer.from(String(i)):source})))
+  await btn(b,'Send files').click()
+  await btn(a,'Accept').click()
+  const result=unzipSync(await download(a,'Save ZIP'))
+  expect(Object.keys(result)).toEqual(names)
+  expect(hash(result[names[0]])).toBe(hash(source))
+  for(let i=1;i<names.length;i++) expect(Buffer.from(result[names[i]]).toString()).toBe(String(i))
+  expect(packets).toBeGreaterThan(4)
+  expect(leaked).toBe(false)
+  await btn(a,'Disconnect').click()
+  await expect(b.locator('#state')).toHaveText('Disconnected')
+  await b.close()
+})
+
+if (process.env.DROPSEND_STRESS==='1') test('320 MiB file streamed and downloaded intact after interruption',async({page:a,browser})=>{
+  test.setTimeout(600_000)
+  const b=await browser.newPage()
+  await a.addInitScript(()=>{
+    const init = RTCPeerConnection.prototype.createDataChannel
+    RTCPeerConnection.prototype.createDataChannel=function(...args) {
+      const dc=init.apply(this,args)
+      window.addEventListener('test-outage',()=>dc.close(),{once:true})
+      return dc
+    }
+  })
+  await setup(b)
+  const code=(await b.locator('#code span').textContent())!.replaceAll('-','')
+  await a.goto('./#join='+code)
+  await Promise.all([paired(a),paired(b)])
+  await a.evaluate(()=>{
+    const files=new DataTransfer()
+    const blocks=Array.from({length:320},(_,i)=>new Blob([new Uint8Array(1024*1024).fill(i%251)]))
+    files.items.add(new File(blocks,'large-test.bin'))
+    const el=document.querySelector<HTMLInputElement>('#files')!
+    el.files=files.files
+    el.dispatchEvent(new Event('change'))
+  })
+  await btn(a,'Send file').click()
+  await btn(b,'Accept').click()
+  await expect.poll(async()=>Number(await a.locator('progress').getAttribute('value')),{timeout:90000}).toBeGreaterThan(0.02)
+  await a.evaluate(()=>window.dispatchEvent(new Event('test-outage')))
+  await expect(a.locator('#state')).toHaveText('Reconnecting')
+  await Promise.all([paired(a),paired(b)])
+  await expect(btn(b,'Save file')).toBeVisible({timeout:470_000})
+  const expected=createHash('sha256')
+  for(let i=0;i<320;i++) expected.update(Buffer.alloc(1024*1024,i%251))
+  expect(hash(await download(b,'Save file'))).toEqual(expected.digest('hex'))
+  await b.close()
+})
+
+if (!process.env.DROPSEND_URL) test('recovers a lost relay POST and streams a large ZIP to disk',async({page:a,browser})=>{
+  test.setTimeout(240000)
+  const b=await browser.newPage()
+  // Simulate a cellular carrier that blocks direct traffic.
+  await a.addInitScript(()=>{
+    window.RTCPeerConnection=class extends RTCPeerConnection {
+      constructor(config?:RTCConfiguration){ super({...config,iceServers:[],iceTransportPolicy:'relay'}) }
+    }
+  })
+  await setup(a)
+  await join(a,b)
+  await expect(a.locator('#pair-detail')).toContainText('HTTPS relay')
+  // Use an actual origin-private file handle in place of a native save dialog.
+  await a.evaluate(()=>{
+    Object.defineProperty(window,'showSaveFilePicker',{value:async()=>{
+      const dir=await navigator.storage.getDirectory()
+      return dir.getFileHandle('saved.zip',{create:true})
+    }})
+  })
+  await b.evaluate(()=>{
+    const request=window.fetch
+    let sent=0
+    window.fetch=(url,init)=>{
+      if (String(url).includes('/ds-') && init?.body instanceof Blob && init.body.size>100000 && ++sent===4) {
+        return Promise.reject(new TypeError('Simulated connection reset'))
+      }
+      return request(url,init)
+    }
+  })
+  await b.evaluate(()=>{
+    const files=new DataTransfer()
+    for(const n of [1,2]){
+      const block=new Blob([new Uint8Array(1024*1024).fill(n)])
+      files.items.add(new File(Array(64).fill(block),n+'.bin'))
+    }
+    const el=document.querySelector<HTMLInputElement>('#files')!
+    el.files=files.files
+    el.dispatchEvent(new Event('change'))
+  })
+  await btn(b,'Send files').click()
+  await btn(a,'Accept').click()
+  await expect(b.locator('#state')).toHaveText('Reconnecting')
+  await expect(b.locator('#state')).toHaveText('Connected',{timeout:120000})
+  await expect(btn(a,'Save ZIP')).toBeVisible({timeout:90000})
+  await btn(a,'Save ZIP').click()
+  await expect(btn(a,'Save ZIP')).toBeEnabled()
+  const saving=a.waitForEvent('download')
+  await a.evaluate(async()=>{
+    const dir=await navigator.storage.getDirectory()
+    const handle=await dir.getFileHandle('saved.zip')
+    const link=document.createElement('a')
+    link.href=URL.createObjectURL(await handle.getFile())
+    link.download='saved.zip'
+    link.click()
+  })
+  const result=unzipSync(await readFile(await (await saving).path()))
+  for (const n of [1,2]) expect(hash(result[n+'.bin'])).toEqual(hash(Buffer.alloc(64*1024*1024,n)))
+  await b.close()
+})
+
+if (!process.env.DROPSEND_URL) test('a broken direct handshake requires fresh relay authentication',async({page:a,browser})=>{
+  const b=await browser.newPage()
+  await a.addInitScript(()=>{
+    const send=RTCDataChannel.prototype.send
+    RTCDataChannel.prototype.send=function(data:any){
+      // Simulate a damaged initial public point. No direct proof can succeed.
+      if(data instanceof ArrayBuffer && data.byteLength===97) data=new ArrayBuffer(97)
+      send.call(this,data)
+    }
+  })
+  await setup(a)
+  await join(a,b)
+  for(const page of [a,b]) await expect(page.locator('#pair-detail')).toContainText('HTTPS relay')
+  await btn(a,'Send text').click()
+  await a.getByLabel('Message').fill('after recovery')
+  await btn(a,'Add to transfer').click()
+  await btn(a,'Send file').click()
+  await btn(b,'Accept').click()
+  expect((await download(b,'Save file')).toString()).toBe('after recovery')
+  await b.close()
 })

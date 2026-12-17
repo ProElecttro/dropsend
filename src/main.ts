@@ -1,8 +1,8 @@
 import './style.css'
 import { $, dialog, fileRow, icon, modal, notice, size } from './view'
-import { MAX_BYTES, MAX_FILES } from './transfer'
+import { MAX_FILES } from './transfer'
 import { connected, offer, setupPairing } from './pair'
-import { hasActive, sending, unsaved } from './history'
+import { hasActive, sending, transferring, unsaved } from './history'
 
 const android = window.DropSendAndroid
 const selection = $('#selection')
@@ -43,8 +43,8 @@ function renderQueue() {
 function add(incoming:File[]) {
   if (!incoming.length) return
   const combined = [...queued,...incoming]
-  if (combined.length > MAX_FILES || sum(combined) > MAX_BYTES)
-    return notice('Choose up to 100 files and 256 MiB per transfer.')
+  if (combined.length > MAX_FILES)
+    return notice('Choose up to 1,000 files per transfer.')
   queued = combined
   renderQueue()
 }
@@ -87,12 +87,12 @@ $('#help').onclick = () => {
     <h3>1. Pair two devices</h3>
     <p>Open DropSend on both devices. Scan the QR code or choose Enter code on one device. On mobile, tap My QR to show your code. Invitations expire after ten minutes.</p>
     <h3>2. Choose what to send</h3>
-    <p>Add up to 100 files, 256 MiB total. Tap Send, then Accept on the other device. Keep both apps open. If the connection drops briefly, the transfer can resume.</p>
+    <p>Add up to 1,000 files. Make sure the recipient has enough free space. Tap Send, then Accept on the other device. Keep both apps open. If the connection drops briefly, the transfer can resume.</p>
     <h3>3. Save your files</h3>
     <p>After verification, save individual files or a ZIP. Closing or reloading the app clears the session.</p>
     <h3>Privacy and connection</h3>
     <p>Keep your invite private. Anyone with the link can pair first. Only accept files from someone you trust.</p>
-    <p>PeerJS and Google STUN help connect devices and can see network information like IP addresses. File names and bytes travel encrypted between devices. If pairing fails, try the same Wi-Fi.</p>`)
+    <p>PeerJS and Google STUN help connect devices. If direct pairing fails, DropSend tries an HTTPS relay at ppng.io. These services can see IP addresses. File names and bytes stay encrypted. Mobile data usage applies.</p>`)
 }
 if (android) $('#install').hidden = true
 else $('#install').onclick = () => {
@@ -111,4 +111,23 @@ window.addEventListener('beforeunload',e=>{
 if (import.meta.env.PROD && !android && 'serviceWorker' in navigator) {
   void navigator.serviceWorker.register('./sw.js').catch(()=>notice('Offline startup is unavailable.'))
 }
-setupPairing(syncButton)
+// A foreground transfer should not be interrupted by the display timeout.
+let wake: WakeLockSentinel | undefined
+let requesting = false
+async function refreshWakeLock() {
+  if (android) return android.setTransferring(transferring())
+  if (!navigator.wakeLock) return
+  if (!transferring() || document.hidden) {
+    await wake?.release().catch(()=>{})
+    wake=undefined
+  } else if (!requesting && (!wake || wake.released)) {
+    requesting=true
+    try {
+      wake=await navigator.wakeLock.request('screen')
+      if (!transferring() || document.hidden) await wake.release()
+    } catch { /* Battery saver may decline a wake lock. */ }
+    finally { requesting=false }
+  }
+}
+document.addEventListener('visibilitychange',refreshWakeLock)
+setupPairing(()=>{syncButton();void refreshWakeLock()})
